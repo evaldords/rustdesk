@@ -89,7 +89,7 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
                 ),
                 const SizedBox(width: 8),
                 Text(stopped ? 'Serviço parado' :
-                    installed ? 'Serviço ativado' : 'Modo portátil — acesso ativado',
+                    installed ? 'Serviço ativado' : 'Modo portátil - acesso ativado',
                     style: TextStyle(fontSize: em)),
               ],
             ),
@@ -158,6 +158,21 @@ class _ConnectionPageState extends State<ConnectionPage>
   @override
   void initState() {
     super.initState();
+    // Disable account-dependent tabs before PeerTabPage is built.
+    // Keep their original indexes so saved tab order remains compatible.
+    final peerTabs = gFFI.peerTabModel;
+    peerTabs.isEnabled[3] = false; // Address book
+    peerTabs.isEnabled[4] = false; // Accessible devices
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (peerTabs.visibleEnabledOrderedIndexs.isEmpty) {
+        peerTabs.setTabVisible(0, true);
+      }
+      final visible = peerTabs.visibleEnabledOrderedIndexs;
+      if (visible.isNotEmpty && !visible.contains(peerTabs.currentTab)) {
+        peerTabs.setCurrentTab(visible.first);
+      }
+    });
     _allPeersLoader.init(setState);
     _idFocusNode.addListener(onFocusChanged);
     if (_idController.text.isEmpty) {
