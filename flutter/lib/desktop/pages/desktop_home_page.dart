@@ -120,6 +120,19 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               const SizedBox(height: 12),
               const Text('Porta padrão: 21120'),
               const SizedBox(height: 12),
+              if (!bind.isDisableSettings() &&
+                  !isChangePermanentPasswordDisabled())
+                TextButton(
+                  onPressed: () {
+                    // Preserve the installed client's security unlock flow.
+                    if (bind.mainIsInstalled()) {
+                      DesktopSettingPage.switch2page(SettingsTabKey.safety);
+                    } else {
+                      setPasswordDialog();
+                    }
+                  },
+                  child: const Text('Senha'),
+                ),
               if (!bind.isDisableSettings())
                 TextButton(
                   onPressed: () => DesktopSettingPage.switch2page(
