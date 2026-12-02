@@ -843,7 +843,101 @@ class InputModel {
     return KeyEventResult.handled;
   }
 
+  // Windows: defer Ctrl/Shift while a horizontal canvas scrollbar exists.
+  // The wheel gesture is local; other input flushes the held modifiers first.
+  final Map<PhysicalKeyboardKey, KeyDownEvent> _panPending = {};
+  final Set<PhysicalKeyboardKey> _panConsumed = {};
+
+  bool _isPanModifier(PhysicalKeyboardKey key) =>
+      key == PhysicalKeyboardKey.controlLeft ||
+      key == PhysicalKeyboardKey.controlRight ||
+      key == PhysicalKeyboardKey.shiftLeft ||
+      key == PhysicalKeyboardKey.shiftRight;
+
+  bool get _canLocalHorizontalPan {
+    if (!isWindows || !isInputSourceFlutter || relativeMouseMode.value ||
+        isViewCamera) return false;
+    final ffi = parent.target;
+    if (ffi == null || ffi.closed) return false;
+    final canvas = ffi.canvasModel;
+    if (canvas.scrollStyle == ScrollStyle.scrollauto) return false;
+    final controller = canvas.scrollHorizontal;
+    return controller.hasClients && controller.positions.length == 1 &&
+        controller.position.hasContentDimensions &&
+        controller.position.maxScrollExtent > controller.position.minScrollExtent;
+  }
+
+  void _flushPanModifiers() {
+    if (_panPending.isEmpty) return;
+    final pending = List<KeyDownEvent>.of(_panPending.values);
+    _panPending.clear();
+    _panConsumed.clear();
+    if (!isInputSourceFlutter || isViewOnly || !keyboardPerm) return;
+    final pressed = HardwareKeyboard.instance.physicalKeysPressed;
+    for (final key in pending) {
+      if (pressed.contains(key.physicalKey)) _handleKeyEventNormally(key);
+    }
+  }
+
   KeyEventResult handleKeyEvent(KeyEvent e) {
+    final key = e.physicalKey;
+    if (_panPending.containsKey(key)) {
+      if (e is KeyUpEvent) {
+        final down = _panPending.remove(key)!;
+        final consumed = _panConsumed.remove(key);
+        if (!consumed && isInputSourceFlutter && !isViewOnly && keyboardPerm) {
+          _handleKeyEventNormally(down);
+          _handleKeyEventNormally(e);
+        }
+      }
+      return KeyEventResult.handled;
+    }
+    if (_canLocalHorizontalPan && _isPanModifier(key) && e is KeyDownEvent &&
+        !e.synthesized && !isViewOnly && keyboardPerm) {
+      _panPending[key] = e;
+      return KeyEventResult.handled;
+    }
+    if (!_isPanModifier(key) || !_canLocalHorizontalPan) {
+      _flushPanModifiers();
+    }
+    return _handleKeyEventNormally(e);
+  }
+
+  bool _tryLocalHorizontalPan(PointerScrollEvent event) {
+    if (!_canLocalHorizontalPan) return false;
+    final keyboard = HardwareKeyboard.instance;
+    if (!keyboard.isControlPressed || !keyboard.isShiftPressed ||
+        keyboard.isAltPressed || keyboard.isMetaPressed) return false;
+    final delta = event.scrollDelta.dy != 0
+        ? event.scrollDelta.dy : event.scrollDelta.dx;
+    if (delta == 0) return false;
+    _panConsumed.addAll(_panPending.keys);
+    // If the modifiers were already used for ordinary remote input, release
+    // those forwarded keys before local navigation, then defer them again.
+    final releases = [toReleaseKeys.lastLCtrlKeyEvent,
+      toReleaseKeys.lastRCtrlKeyEvent, toReleaseKeys.lastLShiftKeyEvent,
+      toReleaseKeys.lastRShiftKeyEvent];
+    for (final up in releases) {
+      if (up == null || !keyboard.physicalKeysPressed.contains(up.physicalKey)) continue;
+      _handleKeyEventNormally(up);
+      _panPending[up.physicalKey] = KeyDownEvent(
+        physicalKey: up.physicalKey, logicalKey: up.logicalKey,
+        timeStamp: event.timeStamp);
+      _panConsumed.add(up.physicalKey);
+    }
+    final controller = parent.target!.canvasModel.scrollHorizontal;
+    // Claim the pointer signal before ancestor scroll views can handle it.
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      if (!_canLocalHorizontalPan || !controller.hasClients) return;
+      final position = controller.position;
+      final target = (position.pixels + delta * 3.0)
+          .clamp(position.minScrollExtent, position.maxScrollExtent).toDouble();
+      if (target != position.pixels) controller.jumpTo(target);
+    });
+    return true;
+  }
+
+  KeyEventResult _handleKeyEventNormally(KeyEvent e) {
     if (_localFlutterShortcuts.tryDispatch(e)) return KeyEventResult.handled;
     if (isViewOnly) {
       if (isWeb && !isInputSourceFlutter) return KeyEventResult.ignored;
@@ -1454,6 +1548,8 @@ class InputModel {
   }
 
   void enterOrLeave(bool enter) {
+    _panPending.clear();
+    _panConsumed.clear();
     toReleaseKeys.release(handleKeyEvent);
     toReleaseRawKeys.release(handleRawKeyEvent);
     _pointerMovedAfterEnter = false;
@@ -1633,6 +1729,7 @@ class InputModel {
   }
 
   void onPointerPanZoomStart(PointerPanZoomStartEvent e) {
+    _flushPanModifiers();
     _lastScale = 1.0;
     _stopFling = true;
     if (isViewOnly) return;
@@ -1829,6 +1926,7 @@ class InputModel {
   }
 
   void onPointDownImage(PointerDownEvent e) {
+    _flushPanModifiers();
     debugPrint("onPointDownImage ${e.kind}");
     _stopFling = true;
     if (isDesktop) _queryOtherWindowCoords = true;
@@ -1973,6 +2071,8 @@ class InputModel {
   /// scroll deltas that are independent of cursor position. Games and 3D applications
   /// handle scroll events the same way regardless of mouse mode.
   void onPointerSignalImage(PointerSignalEvent e) {
+    if (e is PointerScrollEvent && _tryLocalHorizontalPan(e)) return;
+    _flushPanModifiers();
     if (isViewOnly) return;
     if (isViewCamera) return;
     if (e is PointerScrollEvent) {
