@@ -54,6 +54,26 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   final RxBool _block = false.obs;
 
   final GlobalKey _childKey = GlobalKey();
+  String _localIp = '—';
+
+  Future<void> _refreshLocalIp() async {
+    try {
+      final interfaces = await NetworkInterface.list(
+          type: InternetAddressType.IPv4, includeLoopback: false);
+      final addresses = interfaces.expand((i) => i.addresses).toList();
+      final preferred = addresses.where((a) =>
+          a.address.startsWith('192.168.') ||
+          a.address.startsWith('10.') ||
+          (a.address.startsWith('172.') &&
+              (int.tryParse(a.address.split('.')[1]) ?? 0) >= 16 &&
+              (int.tryParse(a.address.split('.')[1]) ?? 0) <= 31));
+      final usable = addresses.where((a) => !a.address.startsWith('169.254.'));
+      final ip = preferred.isNotEmpty ? preferred.first.address :
+          usable.isNotEmpty ? usable.first.address : '—';
+      if (mounted && ip != _localIp) setState(() => _localIp = ip);
+    } catch (_) {}
+  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -95,7 +115,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Acesso direto por IP',
+              Text('IP: $_localIp',
                   style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 12),
               const Text('Porta padrão: 21120'),
@@ -104,11 +124,12 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                 TextButton(
                   onPressed: () => DesktopSettingPage.switch2page(
                       SettingsTabKey.safety),
-                  child: const Text('Configurações de acesso'),
+                  child: const Text('Configurações'),
                 ),
             ],
           ),
         ),
+      Obx(() => buildHelpCards(stateGlobal.updateUrl.value)),
     ];
     if (isIncomingOnly) {
       children.addAll([
@@ -134,11 +155,13 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           children: [
             Column(
               children: [
-                SingleChildScrollView(
-                  controller: _leftPaneScrollController,
-                  child: Column(
-                    key: _childKey,
-                    children: children,
+                Flexible(
+                  child: SingleChildScrollView(
+                    controller: _leftPaneScrollController,
+                    child: Column(
+                      key: _childKey,
+                      children: children,
+                    ),
                   ),
                 ),
                 Expanded(child: Container())
@@ -427,6 +450,23 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   }
 
   Widget buildHelpCards(String updateUrl) {
+    if (isWindows && !bind.isDisableInstallation()) {
+      if (!bind.mainIsInstalled()) {
+        return buildInstallCard(
+            "", bind.isOutgoingOnly() ? "" : "install_tip", "Install",
+            () async {
+          await rustDeskWinManager.closeAllSubWindows();
+          bind.mainGotoInstall();
+        });
+      } else if (bind.mainIsInstalledLowerVersion()) {
+        return buildInstallCard(
+            "Status", "Your installation is lower version.", "Click to upgrade",
+            () async {
+          await rustDeskWinManager.closeAllSubWindows();
+          bind.mainUpdateMe();
+        });
+      }
+    }
     if (!bind.isCustomClient() &&
         updateUrl.isNotEmpty &&
         !isCardClosed &&
@@ -457,23 +497,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       return buildInstallCard("", systemError, "", () {});
     }
 
-    if (isWindows && !bind.isDisableInstallation()) {
-      if (!bind.mainIsInstalled()) {
-        return buildInstallCard(
-            "", bind.isOutgoingOnly() ? "" : "install_tip", "Install",
-            () async {
-          await rustDeskWinManager.closeAllSubWindows();
-          bind.mainGotoInstall();
-        });
-      } else if (bind.mainIsInstalledLowerVersion()) {
-        return buildInstallCard(
-            "Status", "Your installation is lower version.", "Click to upgrade",
-            () async {
-          await rustDeskWinManager.closeAllSubWindows();
-          bind.mainUpdateMe();
-        });
-      }
-    } else if (isMacOS) {
+    if (isMacOS) {
       final isOutgoingOnly = bind.isOutgoingOnly();
       if (!(isOutgoingOnly || bind.mainIsCanScreenRecording(prompt: false))) {
         return buildInstallCard("Permissions", "config_screen", "Configure",
@@ -564,7 +588,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       bool? closeButton,
       String? closeOption}) {
     if (bind.mainGetBuildinOption(key: kOptionHideHelpCards) == 'Y' &&
-        content != 'install_daemon_tip') {
+        content != 'install_daemon_tip' &&
+        btnText != 'Install' && btnText != 'Click to upgrade') {
       return const SizedBox();
     }
     void closeCard() async {
@@ -681,6 +706,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   void initState() {
     super.initState();
     _updateTimer = periodic_immediate(const Duration(seconds: 1), () async {
+      await _refreshLocalIp();
       await gFFI.serverModel.fetchID();
       final error = await bind.mainGetError();
       if (systemError != error) {
