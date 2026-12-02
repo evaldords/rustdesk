@@ -113,12 +113,13 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         Padding(
           padding: EdgeInsets.fromLTRB(16, isIncomingOnly ? 16 : 41, 16, 16),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text('IP: $_localIp',
+                  textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 12),
-              const Text('Porta padrão: 21120'),
+              const Text('Porta padrão: 21120', textAlign: TextAlign.center),
               const SizedBox(height: 12),
               if (!bind.isDisableSettings() &&
                   !isChangePermanentPasswordDisabled())
