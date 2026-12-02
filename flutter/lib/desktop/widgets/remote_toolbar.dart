@@ -836,19 +836,14 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
 
     toolbarItems
         .add(_ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
-    if (bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
-        'Y') {
-      toolbarItems.add(_DisplayMenu(
-        id: widget.id,
-        ffi: widget.ffi,
-        state: widget.state,
-        setFullscreen: _setFullscreen,
-      ));
-    }
+    toolbarItems.add(_DisplayMenu(
+      id: widget.id,
+      ffi: widget.ffi,
+      state: widget.state,
+      setFullscreen: _setFullscreen,
+    ));
     // Do not show keyboard for camera connection type.
-    if (widget.ffi.connType == ConnType.defaultConn &&
-        bind.mainGetBuildinOption(key: kOptionHideToolbarKeyboardSettings) !=
-            'Y') {
+    if (widget.ffi.connType == ConnType.defaultConn) {
       toolbarItems.add(_KeyboardMenu(id: widget.id, ffi: widget.ffi));
     }
     toolbarItems.add(_ChatMenu(id: widget.id, ffi: widget.ffi));
@@ -1204,7 +1199,18 @@ class _MonitorMenu extends StatelessWidget {
           );
         });
 
-    for (int i = 0; i < pi.displays.length; i++) {
+    // Order the individual buttons by remote desktop position, while
+    // preserving the original display indices used for switching and labels.
+    final displayIndices = List<int>.generate(pi.displays.length, (i) => i);
+    displayIndices.sort((a, b) {
+      final first = pi.displays[a];
+      final second = pi.displays[b];
+      final horizontal = first.x.compareTo(second.x);
+      if (horizontal != 0) return horizontal;
+      final vertical = first.y.compareTo(second.y);
+      return vertical != 0 ? vertical : a.compareTo(b);
+    });
+    for (final i in displayIndices) {
       monitorList.add(buildMonitorButton(i));
     }
     if (supportIndividualWindows && pi.displays.length > 1) {
@@ -2841,8 +2847,7 @@ class _ChatMenuState extends State<_ChatMenu> {
 
   @override
   Widget build(BuildContext context) {
-    if (isWeb ||
-        bind.mainGetBuildinOption(key: kOptionHideToolbarVoiceCall) == 'Y') {
+    if (isWeb) {
       return buildTextChatButton();
     } else {
       return _IconSubmenuButton(
@@ -2938,7 +2943,7 @@ class _VoiceCallMenu extends StatelessWidget {
         audioInput,
         Divider(),
         MenuButton(
-          child: Text(translate('Stop voice call')),
+          child: Text(translate('End call')),
           onPressed: () => bind.sessionCloseVoiceCall(sessionId: ffi.sessionId),
           ffi: ffi,
         ),
