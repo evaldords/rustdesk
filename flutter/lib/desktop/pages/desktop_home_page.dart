@@ -111,7 +111,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       ),
       if (!isOutgoingOnly)
         Padding(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(16, isIncomingOnly ? 16 : 41, 16, 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -155,16 +155,16 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           children: [
             Column(
               children: [
-                Flexible(
+                Expanded(
                   child: SingleChildScrollView(
                     controller: _leftPaneScrollController,
                     child: Column(
                       key: _childKey,
+                      mainAxisSize: MainAxisSize.min,
                       children: children,
                     ),
                   ),
                 ),
-                Expanded(child: Container())
               ],
             ),
             if (isOutgoingOnly)
@@ -702,9 +702,30 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     );
   }
 
+  // Initialize direct IP access once, without overriding later user choices.
+  Future<void> _initializeDirectIpDefault() async {
+    const initializedKey = 'lan-direct-ip-default-initialized';
+    if (bind.isOutgoingOnly() || bind.isDisableSettings() ||
+        isOptionFixed(kOptionDirectServer)) return;
+    try {
+      if (bind.mainGetLocalOption(key: initializedKey) == 'Y') return;
+      if (!await mainGetBoolOption(kOptionDirectServer)) {
+        await bind.mainSetOption(
+            key: kOptionDirectServer,
+            value: bool2option(kOptionDirectServer, true));
+      }
+      if (await mainGetBoolOption(kOptionDirectServer)) {
+        await bind.mainSetLocalOption(key: initializedKey, value: 'Y');
+      }
+    } catch (e) {
+      debugPrint('Unable to initialize direct IP access: $e');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _initializeDirectIpDefault();
     _updateTimer = periodic_immediate(const Duration(seconds: 1), () async {
       await _refreshLocalIp();
       await gFFI.serverModel.fetchID();
